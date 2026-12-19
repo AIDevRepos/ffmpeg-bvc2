@@ -152,7 +152,9 @@ jobs:
             mingw-w64-clang-x86_64-nasm \
             mingw-w64-clang-x86_64-pkgconf \
             mingw-w64-clang-x86_64-x264 \
-            mingw-w64-clang-x86_64-libass"
+            mingw-w64-clang-x86_64-x265 \
+            mingw-w64-clang-x86_64-libvpl \
+            mingw-w64-clang-x86_64-zlib"
           # --disable-download-timeout 是关键：镜像偶尔慢到
           # "Less than 1 bytes/sec transferred the last 10 seconds" 就整个事务失败。
           # 加上它 + 三次重试，把镜像抖动变成可恢复。
@@ -192,33 +194,6 @@ jobs:
           git clone https://github.com/FFmpeg/nv-codec-headers.git "$work/nv-codec-headers"
           git -C "$work/nv-codec-headers" checkout "$NV_CODEC_HEADERS_COMMIT"
           make -C "$work/nv-codec-headers" install PREFIX=/clang64
-
-          # 确认 libass 依赖链在 CLANG64 下的**静态**可用性。
-          # 只打印 pkg-config 版本是误导：MSYS2 的 fontconfig 有 .pc 但没有 .a，
-          # 曾经因此多跑一轮 CI 才发现（configure 报 fontconfig not found）。
-          # 这里直接看有没有 .a，与 build.sh 的真实链接探测互补。
-          echo "=== libass 依赖静态库检查 ==="
-          for dep in freetype2 fribidi fontconfig harfbuzz libass; do
-            if pkg-config --exists "$dep"; then
-              libs=$(pkg-config --libs --static "$dep" 2>/dev/null || true)
-              # 把 -lxxx 逐个解析成 libxxx.a 检查是否存在
-              missing=""
-              for l in $(echo "$libs" | tr ' ' '\n' | sed -n 's/^-l//p'); do
-                found=""
-                for d in /clang64/lib /clang64/lib64 /usr/lib; do
-                  [ -f "$d/lib$l.a" ] && { found=1; break; }
-                done
-                [ -z "$found" ] && missing="$missing $l"
-              done
-              if [ -z "$missing" ]; then
-                echo "  $dep: $(pkg-config --modversion "$dep") (静态库齐全)"
-              else
-                echo "  $dep: 缺静态库:$missing"
-              fi
-            else
-              echo "  $dep: pkg-config 缺失"
-            fi
-          done
 
           bash scripts/build.sh "$work/src" "$work/dist"
 

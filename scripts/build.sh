@@ -46,6 +46,7 @@ esac
 CC_FLAGS=""
 STATIC_FLAGS="--enable-static --disable-shared"
 PKGCONFIG_FLAGS=""
+TLS_FLAGS=""
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         if command -v clang >/dev/null 2>&1; then
@@ -61,6 +62,8 @@ case "$(uname -s)" in
         # 链接探测就会失败，configure 报 "ERROR: x264 not found using pkg-config"。
         # 上游的 msys2/build.sh 用的就是这一行。
         PKGCONFIG_FLAGS="--pkg-config-flags=--static"
+        # Windows 內建 SChannel TLS，提供 https / HLS 支援而無需額外裝 OpenSSL。
+        TLS_FLAGS="--enable-schannel"
         ;;
     Linux)
         echo "工具链: gcc ($(cc --version | head -1))"
@@ -82,6 +85,16 @@ if pkg_exists x264; then
     echo "libx264: $(pkg-config --modversion x264)"
 else
     echo "libx264: 未找到（转码将只有硬件编码器可用）"
+fi
+
+X265_FLAGS=""
+X265_ENCODERS=""
+if pkg_exists x265; then
+    X265_FLAGS="--enable-libx265"
+    X265_ENCODERS=",libx265"
+    echo "libx265: $(pkg-config --modversion x265)"
+else
+    echo "libx265: 未找到（將不含 libx265 軟體編碼器）"
 fi
 # 硬件编码器是这次自建的主要动机之一：librempeg 的预编译件只有 libx264 软编，
 # 1080p 转码约 0.5x 实时（一集 106 秒要等 55 秒）。开 NVENC 后同一台机器约 11x。
@@ -116,69 +129,40 @@ else
     echo "NVENC: 未找到 ffnvcodec 头文件，仅使用软件编码"
 fi
 
-# 一个编码器都没有时构建出来没法转码，直接失败比产出废件好。
-if [ -z "$X264_ENCODERS$NVENC_ENCODERS" ]; then
-    echo "错误: 既没有 libx264 也没有 NVENC，产物无法转码" >&2
-    exit 1
+VPL_FLAGS=""
+QSV_ENCODERS=""
+EXTRA_LIBS_FLAGS=""
+if pkg_exists vpl; then
+    VPL_FLAGS="--enable-libvpl"
+    QSV_ENCODERS=",h264_qsv,hevc_qsv"
+    echo "libvpl: $(pkg-config --modversion vpl)"
+    # MSYS2 的 mingw-w64-clang-x86_64-libvpl 內附 vpl.pc 缺少 C++ 標準函式庫
+    # （Libs.private 為空），在 -static 靜態連結 libvpl.a（C++）時 clang 驅動程式
+    # 不會自動連結 -lc++，會導致 configure 報 "ERROR: libvpl >= 2.6 not found"。
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            vpl_libs="$(pkg-config --libs --static vpl 2>/dev/null || true)"
+            case " $vpl_libs " in
+                *" -lc++ "*|*" -lstdc++ "*) ;;
+                *)
+                    if command -v clang >/dev/null 2>&1; then
+                        EXTRA_LIBS_FLAGS="--extra-libs=-lc++"
+                    else
+                        EXTRA_LIBS_FLAGS="--extra-libs=-lstdc++"
+                    fi
+                    echo "libvpl: vpl.pc 未宣告 C++ 標準函式庫，補上 $EXTRA_LIBS_FLAGS 供靜態連結"
+                    ;;
+            esac
+            ;;
+    esac
+else
+    echo "libvpl: 未找到（將不含 Intel QSV 硬體編碼器）"
 fi
 
-# ── 字幕渲染（libass）─────────────────────────────────────────────────────
-# 为什么加它：系统版 jellyfin-ffmpeg 有 subtitles/ass 滤镜，自建版原先没有，
-# 这让「用 bin/ 下的自建版替换系统版」出现能力缺口。
-#
-# libass 的依赖链：libass → freetype2 + fribidi + fontconfig + harfbuzz。
-#
-# ⚠️ 只查 pkg-config 存在是不够的 —— 这是踩过的坑：MSYS2 的 fontconfig
-# 有 .pc 却**没有静态库**，configure 报
-#   ERROR: fontconfig not found using pkg-config
-# 而我们的预检还打印着 "fontconfig: 2.18.3"，白白多跑一轮 CI。
-# 根因是 FFmpeg 的 require_pkg_config 会真编真链，静态场景下必须有 .a。
-# （对照：jellyfin 自己用 --default-library=static 重编了 fontconfig。）
-#
-# 所以这里做**真实静态链接探测**：能编过才算依赖齐全。
-can_static_link() {
-    _name="$1"; _header="$2"; _symbol="$3"
-    pkg_exists "$_name" || return 1
-    _cflags=$(pkg-config --cflags "$_name" 2>/dev/null || true)
-    _libs=$(pkg-config --libs --static "$_name" 2>/dev/null || true)
-    [ -n "$_libs" ] || return 1
-    _tmp=$(mktemp -d 2>/dev/null || echo "/tmp/bvc2probe.$$")
-    mkdir -p "$_tmp" 2>/dev/null || true
-    cat > "$_tmp/probe.c" <<PROBE
-#include <$_header>
-int main(void) { (void)&$_symbol; return 0; }
-PROBE
-    if ${CC:-cc} $_cflags "$_tmp/probe.c" $_libs -o "$_tmp/probe" >/dev/null 2>&1; then
-        rm -rf "$_tmp"
-        return 0
-    fi
-    rm -rf "$_tmp"
-    return 1
-}
-
-SUB_FLAGS=""
-SUB_FILTERS=""
-missing_sub=""
-# 顺序按依赖链，fontconfig 最可能缺静态库，放在前面便于日志判读。
-for spec in "freetype2:freetype2/ft2build.h:FT_Init_FreeType" \
-            "fribidi:fribidi/fribidi.h:fribidi_version_info" \
-            "fontconfig:fontconfig/fontconfig.h:FcInit" \
-            "harfbuzz:hb.h:hb_version" \
-            "libass:ass/ass.h:ass_library_init"
-do
-    dep=${spec%%:*}; rest=${spec#*:}; header=${rest%%:*}; symbol=${rest#*:}
-    if ! can_static_link "$dep" "$header" "$symbol"; then
-        missing_sub="$missing_sub $dep"
-    fi
-done
-if [ -z "$missing_sub" ]; then
-    SUB_FLAGS="--enable-libfreetype --enable-libfribidi --enable-libfontconfig --enable-libharfbuzz --enable-libass"
-    SUB_FILTERS=",subtitles,ass"
-    echo "libass: $(pkg-config --modversion libass)，静态链接探测通过（含 freetype2/fribidi/fontconfig/harfbuzz）"
-else
-    # 不致命：没有字幕渲染不影响播放与转码，如实报出来即可。
-    echo "libass: 跳过 —— 这些依赖通过不了**静态链接**探测:$missing_sub"
-    echo "libass: 产物将没有 subtitles/ass 滤镜（字幕不影响播放与转码）"
+# 一个编码器都没有时构建出来没法转码，直接失败比产出废件好。
+if [ -z "$X264_ENCODERS$X265_ENCODERS$NVENC_ENCODERS$QSV_ENCODERS" ]; then
+    echo "错误: 既没有 libx264/libx265 也没有 NVENC/QSV，产物无法转码" >&2
+    exit 1
 fi
 
 ./configure \
@@ -186,27 +170,34 @@ fi
     --extra-version=bvc2 \
     --disable-doc \
     --disable-debug \
+    --disable-ffplay \
+    --disable-everything \
     --enable-gpl \
     --enable-version3 \
     $STATIC_FLAGS \
     --enable-network \
-    --disable-ffplay \
+    $TLS_FLAGS \
     $CC_FLAGS \
     $PKGCONFIG_FLAGS \
-    $X264_FLAGS \
-    $NVENC_FLAGS \
-    $SUB_FLAGS \
-    --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le \
-    --enable-encoder=aac${X264_ENCODERS}${NVENC_ENCODERS} \
-    --enable-demuxer=mov,mpegts,hls,matroska,mp3,wav,flac,ogg \
-    --enable-muxer=mp4,mpegts,hls,matroska,null,mp3,wav \
-    --enable-protocol=file,http,https,tcp,tls,crypto,pipe \
-    --enable-parser=h264,hevc,vvc,aac \
-    --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vvc_mp4toannexb,aac_adtstoasc \
-    --enable-filter=scale,format,aresample,atrim,trim,crop,transpose,null${SUB_FILTERS} \
+    $EXTRA_LIBS_FLAGS \
+    --enable-avdevice \
+    --enable-avfilter \
     --enable-swscale \
     --enable-swresample \
-    --enable-avfilter
+    --enable-zlib \
+    $X264_FLAGS \
+    $X265_FLAGS \
+    $NVENC_FLAGS \
+    $VPL_FLAGS \
+    --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le,mjpeg,png,webp \
+    --enable-encoder=aac,mjpeg${X264_ENCODERS}${X265_ENCODERS}${NVENC_ENCODERS}${QSV_ENCODERS} \
+    --enable-demuxer=mov,mpegts,hls,dash,matroska,mp3,wav,flac,ogg,aac,concat,image2,image_jpeg_pipe,image_png_pipe,image_webp_pipe \
+    --enable-indev=lavfi \
+    --enable-muxer=mp4,mpegts,matroska,null,image2 \
+    --enable-protocol=file,pipe,http,https,tcp,tls,crypto,data \
+    --enable-parser=h264,hevc,vvc,aac,mjpeg,png,webp \
+    --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vvc_mp4toannexb,aac_adtstoasc \
+    --enable-filter=scale,format,aformat,aresample,atrim,trim,crop,transpose,null,apad,anullsrc
 
 echo "=== 配置中的 bvc2 相关开关 ==="
 grep -E 'CONFIG_(BVC2_DECODER|CBS_BVC2)\b' ffbuild/config.mak | sort -u || true
@@ -222,25 +213,34 @@ make -j"$(nproc 2>/dev/null || echo 4)"
 make install
 
 echo "=== 产物能力检查 ==="
-"$DEST/bin/ffmpeg" -hide_banner -decoders | grep -E '\bbvc2\b' || {
+"$DEST/bin/ffmpeg" -hide_banner -decoders | grep -E '\b(bvc2|webp|png|mjpeg)\b' || true
+"$DEST/bin/ffmpeg" -hide_banner -decoders | grep -qE '\bbvc2\b' || {
     echo "错误: 产物 ffmpeg 不含 bvc2 解码器" >&2
     exit 1
 }
-"$DEST/bin/ffmpeg" -hide_banner -encoders | grep -E 'nvenc|libx264' || {
+"$DEST/bin/ffmpeg" -hide_banner -encoders | grep -E 'nvenc|qsv|libx264|libx265|mjpeg|\baac\b' || true
+"$DEST/bin/ffmpeg" -hide_banner -encoders | grep -qE 'nvenc|qsv|libx264|libx265' || {
     echo "错误: 产物没有任何可用的视频编码器" >&2
     exit 1
 }
-
-# 字幕：依赖齐备时必须真的有滤镜；缺依赖时允许没有，但要如实标注，
-# 避免「以为编进去了其实没有」。
-if [ -n "$SUB_FLAGS" ]; then
-    for f in subtitles ass; do
-        if ! "$DEST/bin/ffmpeg" -hide_banner -filters 2>/dev/null | grep -qE "\b$f\b"; then
-            echo "错误: 依赖齐全但产物缺少 $f 滤镜" >&2
-            exit 1
-        fi
-    done
-    echo "字幕滤镜: subtitles / ass 已就位"
-else
-    echo "字幕滤镜: 本产物不含（构建时缺依赖，见上文 libass 行）"
-fi
+"$DEST/bin/ffmpeg" -hide_banner -demuxers | grep -E '\b(concat|image2|jpeg_pipe|png_pipe|webp_pipe|lavfi|hls|dash|matroska)\b' || true
+"$DEST/bin/ffmpeg" -hide_banner -muxers | grep -E '\b(mp4|mpegts|matroska|null|image2)\b' || true
+"$DEST/bin/ffmpeg" -hide_banner -filters | grep -E '\b(apad|anullsrc|aresample|scale|aformat)\b' || true
+for req_demuxer in concat image2 jpeg_pipe png_pipe webp_pipe lavfi; do
+    "$DEST/bin/ffmpeg" -hide_banner -demuxers | grep -qE "\b$req_demuxer\b" || {
+        echo "錯誤: 產物缺少必要解封裝器/輸入裝置 $req_demuxer" >&2
+        exit 1
+    }
+done
+for req_muxer in mp4 mpegts matroska null image2; do
+    "$DEST/bin/ffmpeg" -hide_banner -muxers | grep -qE "\b$req_muxer\b" || {
+        echo "錯誤: 產物缺少必要封裝器 $req_muxer" >&2
+        exit 1
+    }
+done
+for req_filter in apad anullsrc aresample scale aformat; do
+    "$DEST/bin/ffmpeg" -hide_banner -filters | grep -qE "\b$req_filter\b" || {
+        echo "錯誤: 產物缺少必要濾鏡 $req_filter" >&2
+        exit 1
+    }
+done
