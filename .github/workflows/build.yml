@@ -59,60 +59,6 @@ jobs:
           UPSTREAM_COMMIT_OVERRIDE: ${{ steps.pin.outputs.commit }}
         run: bash scripts/prepare.sh "$RUNNER_TEMP/src"
 
-  build-linux:
-    name: Linux x86_64
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prepare sources
-        # 各构建 job 自己跑 prepare.sh，而不是从 verify 传 artifact：
-        # upload-artifact 会把 zip 解成 644，configure/ffbuild/*.sh 全部丢掉执行位，
-        # 结果是 make 报 Error 126（实测踩到两次）。git clone 能保住 mode 位。
-        env:
-          UPSTREAM_COMMIT_OVERRIDE: ${{ needs.verify.outputs.commit }}
-        run: bash scripts/prepare.sh "$RUNNER_TEMP/src"
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          # libass-dev 会自动拉入运行时依赖，但静态链接需要显式装 -dev 提供
-          # 的 .a 和 pkg-config 文件，所以四个前置库都写出来。
-          sudo apt-get install -y --no-install-recommends \
-            build-essential yasm nasm pkg-config libx264-dev \
-            libass-dev libfreetype-dev libfribidi-dev libfontconfig1-dev libharfbuzz-dev
-
-      - name: Install ffnvcodec headers
-        # 只有头文件（没有运行时依赖），让 configure 能开 nvenc。
-        # 硬件编码是关键：libx264 软编 1080p 约 0.5x 实时，NVENC 约 11x。
-        # 装到 /usr：configure 的 --enable-ffnvcodec 走 pkg-config，装到临时前缀它找不到。
-        #
-        # ⚠️ 必须钉版本，不能用 master。master 是 NVENC API 13.1，编出的 ffmpeg 在
-        # 驱动 < 610 的机器上会失败（实测 572.83 报 "Required: 13.1 Found: 13.0"），
-        # 而且失败会被编码器探测吞掉、静默退化成软编。13.0 对应 570 系列驱动。
-        run: |
-          set -euo pipefail
-          git clone https://github.com/FFmpeg/nv-codec-headers.git "$RUNNER_TEMP/nv-codec-headers"
-          git -C "$RUNNER_TEMP/nv-codec-headers" checkout "$NV_CODEC_HEADERS_COMMIT"
-          sudo make -C "$RUNNER_TEMP/nv-codec-headers" install PREFIX=/usr
-
-      - name: Build
-        run: bash scripts/build.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/dist"
-
-      - name: Package
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          tar -cJf "ffmpeg-bvc2-linux64-$GITHUB_SHA.tar.xz" -C dist .
-          sha256sum ffmpeg-bvc2-linux64-*.tar.xz | tee SHA256SUMS.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ffmpeg-linux64
-          path: |
-            ${{ runner.temp }}/ffmpeg-bvc2-linux64-*.tar.xz
-          retention-days: 30
-
   # Windows 是主要使用场景：ShortTV 跑在 Windows 上，需要 ffmpeg.exe。
   build-windows:
     name: Windows x86_64
@@ -217,7 +163,7 @@ jobs:
 
   release:
     name: Release
-    needs: [build-linux, build-windows]
+    needs: [verify, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
