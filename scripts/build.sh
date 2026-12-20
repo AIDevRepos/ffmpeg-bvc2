@@ -159,6 +159,14 @@ else
     echo "libvpl: 未找到（將不含 Intel QSV 硬體編碼器）"
 fi
 
+XML2_FLAGS=""
+if pkg_exists libxml-2.0; then
+    XML2_FLAGS="--enable-libxml2"
+    echo "libxml2: $(pkg-config --modversion libxml-2.0)"
+else
+    echo "libxml2: 未找到（將不含 dash 解封裝器）"
+fi
+
 # 一个编码器都没有时构建出来没法转码，直接失败比产出废件好。
 if [ -z "$X264_ENCODERS$X265_ENCODERS$NVENC_ENCODERS$QSV_ENCODERS" ]; then
     echo "错误: 既没有 libx264/libx265 也没有 NVENC/QSV，产物无法转码" >&2
@@ -189,6 +197,7 @@ fi
     $X265_FLAGS \
     $NVENC_FLAGS \
     $VPL_FLAGS \
+    $XML2_FLAGS \
     --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le,pcm_u8,mjpeg,png,webp \
     --enable-encoder=aac,mjpeg${X264_ENCODERS}${X265_ENCODERS}${NVENC_ENCODERS}${QSV_ENCODERS},wrapped_avframe,pcm_s16le \
     --enable-demuxer=mov,mpegts,hls,dash,matroska,mp3,wav,flac,ogg,aac,concat,image2,image_jpeg_pipe,image_png_pipe,image_webp_pipe \
@@ -242,6 +251,12 @@ for req_demuxer in concat image2 jpeg_pipe png_pipe webp_pipe lavfi; do
         exit 1
     }
 done
+if [ -n "$XML2_FLAGS" ]; then
+    "$DEST/bin/ffmpeg" -hide_banner -demuxers | grep -qE '\bdash\b' || {
+        echo "錯誤: 已啟用 libxml2 但產物缺少 dash 解封裝器" >&2
+        exit 1
+    }
+fi
 for req_muxer in mp4 mpegts matroska null image2; do
     "$DEST/bin/ffmpeg" -hide_banner -muxers | grep -qE "\b$req_muxer\b" || {
         echo "錯誤: 產物缺少必要封裝器 $req_muxer" >&2

@@ -100,7 +100,8 @@ jobs:
             mingw-w64-clang-x86_64-x264 \
             mingw-w64-clang-x86_64-x265 \
             mingw-w64-clang-x86_64-libvpl \
-            mingw-w64-clang-x86_64-zlib"
+            mingw-w64-clang-x86_64-zlib \
+            mingw-w64-clang-x86_64-libxml2"
           # --disable-download-timeout 是关键：镜像偶尔慢到
           # "Less than 1 bytes/sec transferred the last 10 seconds" 就整个事务失败。
           # 加上它 + 三次重试，把镜像抖动变成可恢复。

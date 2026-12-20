@@ -62,8 +62,8 @@ GitHub Actions（`.github/workflows/build.yml`）在推送 `main` 或 `v*` 標�
 
 1. **`Verify patch applies`**：檢出 `UPSTREAM_COMMIT` 並驗證 `patches/`（`0001` + `0002`）可乾淨套用與接線完整（含 `movenc.c` 斷言）。
 2. **`Windows x86_64`**（MSYS2 `CLANG64`，全靜態連結）：
-   - 安裝精簡工具鏈（`clang`、`lld`、`nasm`、`pkgconf`、`x264`、`x265`、`libvpl`、`zlib`）與釘版 `nv-codec-headers`（NVENC API 13.0，對應 570+ 驅動）。
-   - 執行 `scripts/build.sh` 編譯並做編解碼器／容器／濾鏡斷言（含 `bvc2`、`pcm_u8`、`wrapped_avframe`、`pcm_s16le`）。
+   - 安裝精簡工具鏈（`clang`、`lld`、`nasm`、`pkgconf`、`x264`、`x265`、`libvpl`、`zlib`、`libxml2`）與釘版 `nv-codec-headers`（NVENC API 13.0，對應 570+ 驅動）。
+   - 執行 `scripts/build.sh` 編譯並做編解碼器／容器／濾鏡斷言（含 `bvc2`、`pcm_u8`、`wrapped_avframe`、`pcm_s16le`、`dash`）。
    - 執行 `scripts/smoke-test-windows.ps1` 自動軟體冒煙測試（補靜音、封面轉檔含無副檔名 `png_pipe`、`concat` 合併、`libx265` 軟編、`ffprobe` 探測；暫存皆置於 `RUNNER_TEMP` 不混入產物）。
    - 執行 `scripts/test-bvc2-suite.ps1` 驗收測試套件（免真實 `bvc2` 片源即可驗證合成 `bvc2` 容器 MP4／MOV 重封裝、`glbl` box、`-f null -` 解碼抽驗與主要管線）。
    - 打包為 `ffmpeg-bvc2-win64-<sha>.tar.xz`。
@@ -110,12 +110,12 @@ bash scripts/prepare.sh /tmp/src
 
 - **解碼器**：`bvc2`、`vvc`、`h264`、`hevc`、`aac`、`flac`、`mp3`、`ac3`、`eac3`、`opus`、`vorbis`、`pcm_s16le`、`pcm_u8`、`mjpeg`、`png`、`webp`
 - **編碼器**：`aac`、`mjpeg`、`libx264`、`libx265`、`h264_nvenc`、`hevc_nvenc`（NVENC API 13.0）、`h264_qsv`、`hevc_qsv`（Intel oneVPL / `libvpl`）、`wrapped_avframe`、`pcm_s16le`（供 `-f null -` 解碼抽驗）
-- **解封裝器／輸入裝置**：`mov`、`mpegts`、`hls`、`matroska`、`mp3`、`wav`、`flac`、`ogg`、`aac`、`concat`、`image2`、`jpeg_pipe`、`png_pipe`、`webp_pipe`、`lavfi`
+- **解封裝器／輸入裝置**：`mov`、`mpegts`、`hls`、`dash`（`libxml2`）、`matroska`、`mp3`、`wav`、`flac`、`ogg`、`aac`、`concat`、`image2`、`jpeg_pipe`、`png_pipe`、`webp_pipe`、`lavfi`
 - **封裝器**：`mp4`、`mpegts`、`matroska`、`null`、`image2`
 - **濾鏡**：`scale`、`format`、`aformat`、`aresample`、`atrim`、`trim`、`crop`、`transpose`、`null`、`apad`、`anullsrc`
 - **協定／TLS**：`file`、`pipe`、`http`、`https`、`tcp`、`tls`、`crypto`、`data`（Windows 內建 SChannel TLS + `zlib`）
 - **解析器／BSF**：`h264`、`hevc`、`vvc`、`aac`、`mjpeg`、`png`、`webp`；`h264_mp4toannexb`、`hevc_mp4toannexb`、`vvc_mp4toannexb`、`aac_adtstoasc`
-- **刻意未啟用**：字幕（`libass`／`subtitles`／`ass`）、`ffplay`、`dash`（未安裝 `libxml2`）
+- **刻意未啟用**：字幕（`libass`／`subtitles`／`ass`）、`ffplay`
 
 > 編譯時啟用 `--enable-gpl --enable-version3`（`bvc2` 程式碼來自 GPLv3 的 `librempeg`，
 > 且 `x264`／`x265` 本身為 GPL）。因此產物以 **GPLv3** 授權，散布時須一併提供對應原始碼（本倉庫 + 上游提交）。
