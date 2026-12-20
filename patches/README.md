@@ -55,3 +55,28 @@
 ### 许可
 
 源自 GPLv3 的 librempeg。因此构建必须带 `--enable-gpl --enable-version3`，产物按 GPLv3 分发。
+
+---
+
+## 0002-bvc2-mp4-tag.patch
+
+在 `libavformat/movenc.c` 的 `codec_mp4_tags[]` 補上一行：
+
+```c
+{ AV_CODEC_ID_BVC2,            MKTAG('b', 'v', 'c', '2') },
+```
+
+### 為什麼需要這個 patch
+
+- `0001-add-bvc2-decoder.patch` 只在 `libavformat/isom_tags.c`（`ff_codec_movvideo_tags`）註冊了 `bvc2`，使 `-f mov` 與解封裝可以運作；但 `-c copy -f mp4` 封裝時會查詢 `movenc.c` 的 `codec_mp4_tags[]`，缺少該項目會報錯：
+  `Could not find tag for codec bvc2 in stream #0, codec not currently supported in container`
+- 加上 `-tag:v bvc2` 也無法繞過，因為 `validate_codec_tag()` 要求 `(codec_id, tag)` 必須成對出現在 `codec_mp4_tags[]` 中。
+
+### 往返機制
+
+- **寫入**：`mov_write_video_tag()` 沒有 `bvc2` 專屬分支，會落到 `else if (extradata_size > 0) mov_write_glbl_tag()`，將 extradata 寫入 `glbl` box。
+- **讀回**：`mov.c` 的 atom 表已有 `{ 'g','l','b','l', mov_read_glbl }`，可原樣讀回，不需第三個 patch。
+
+### 接線斷言
+
+`scripts/prepare.sh` 會在套用 `patches/*.patch` 後執行 `grep -q 'AV_CODEC_ID_BVC2' libavformat/movenc.c`，確保本 patch 確實套入。

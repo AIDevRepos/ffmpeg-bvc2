@@ -66,4 +66,5 @@ grep -q 'ff_bvc2_decoder' libavcodec/allcodecs.c
 grep -q 'ff_cbs_type_bvc2' libavcodec/cbs_h266.c
 grep -q 'AV_CODEC_ID_BVC2' libavcodec/codec_id.h
 grep -q 'AV_CODEC_ID_BVC2' libavformat/isom_tags.c
+grep -q 'AV_CODEC_ID_BVC2' libavformat/movenc.c
 echo "bvc2 接线完整"

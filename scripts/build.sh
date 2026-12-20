@@ -190,7 +190,7 @@ fi
     $NVENC_FLAGS \
     $VPL_FLAGS \
     --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le,pcm_u8,mjpeg,png,webp \
-    --enable-encoder=aac,mjpeg${X264_ENCODERS}${X265_ENCODERS}${NVENC_ENCODERS}${QSV_ENCODERS} \
+    --enable-encoder=aac,mjpeg${X264_ENCODERS}${X265_ENCODERS}${NVENC_ENCODERS}${QSV_ENCODERS},wrapped_avframe,pcm_s16le \
     --enable-demuxer=mov,mpegts,hls,dash,matroska,mp3,wav,flac,ogg,aac,concat,image2,image_jpeg_pipe,image_png_pipe,image_webp_pipe \
     --enable-indev=lavfi \
     --enable-muxer=mp4,mpegts,matroska,null,image2 \
@@ -222,11 +222,17 @@ echo "=== 产物能力检查 ==="
     echo "錯誤: 產物 ffmpeg 不含 pcm_u8 解碼器（lavfi/anullsrc 需要）" >&2
     exit 1
 }
-"$DEST/bin/ffmpeg" -hide_banner -encoders | grep -E 'nvenc|qsv|libx264|libx265|mjpeg|\baac\b' || true
+"$DEST/bin/ffmpeg" -hide_banner -encoders | grep -E 'nvenc|qsv|libx264|libx265|mjpeg|\baac\b|wrapped_avframe|pcm_s16le' || true
 "$DEST/bin/ffmpeg" -hide_banner -encoders | grep -qE 'nvenc|qsv|libx264|libx265' || {
     echo "错误: 产物没有任何可用的视频编码器" >&2
     exit 1
 }
+for enc in wrapped_avframe pcm_s16le; do
+    if ! "$DEST/bin/ffmpeg" -hide_banner -encoders | grep -qE "^[[:space:]]*[VAS][.A-Za-z]{5}[[:space:]]+${enc}([[:space:]]|$)"; then
+        echo "ERROR: built ffmpeg is missing encoder ${enc} (required by -f null decode checks)" >&2
+        exit 1
+    fi
+done
 "$DEST/bin/ffmpeg" -hide_banner -demuxers | grep -E '\b(concat|image2|jpeg_pipe|png_pipe|webp_pipe|lavfi|hls|dash|matroska)\b' || true
 "$DEST/bin/ffmpeg" -hide_banner -muxers | grep -E '\b(mp4|mpegts|matroska|null|image2)\b' || true
 "$DEST/bin/ffmpeg" -hide_banner -filters | grep -E '\b(apad|anullsrc|aresample|scale|aformat)\b' || true

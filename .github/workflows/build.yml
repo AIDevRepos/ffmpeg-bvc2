@@ -153,6 +153,12 @@ jobs:
             -WorkDir (Join-Path $env:RUNNER_TEMP 'smoke-test')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: bvc2 suite test
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-bvc2-suite.ps1 -BinDir (Join-Path $env:RUNNER_TEMP 'dist\bin') -WorkDir (Join-Path $env:RUNNER_TEMP 'bvc2-suite')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package
         run: |
           set -euo pipefail
