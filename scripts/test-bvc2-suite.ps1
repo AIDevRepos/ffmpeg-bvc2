@@ -369,7 +369,26 @@ if (-not $info) {
         $sz = Read-U32 $bytes $p
         if ($sz -lt 8) { break }
         $ty = [System.Text.Encoding]::ASCII.GetString($bytes, $p + 4, 4)
-        if ($ty -eq 'avcC') { Set-Ascii4 $bytes ($p + 4) 'glbl'; $found = $true; break }
+        if ($ty -eq 'avcC') {
+            Set-Ascii4 $bytes ($p + 4) 'glbl'
+            # Replace avcC payload with a valid 4-byte length-prefixed VVC Filler Data (VVC_FD_NUT=25) NAL
+            # so vvc_decode_init -> cbs_bvc2_split_fragment accepts extradata cleanly without changing box size.
+            $payloadLen = $sz - 8
+            if ($payloadLen -ge 7) {
+                $nalLen = $payloadLen - 4
+                $off = $p + 8
+                $bytes[$off]     = [byte](($nalLen -shr 24) -band 0xFF)
+                $bytes[$off + 1] = [byte](($nalLen -shr 16) -band 0xFF)
+                $bytes[$off + 2] = [byte](($nalLen -shr 8)  -band 0xFF)
+                $bytes[$off + 3] = [byte]($nalLen -band 0xFF)
+                $bytes[$off + 4] = [byte]0x00
+                $bytes[$off + 5] = [byte]0xC9
+                for ($k = 6; $k -lt ($payloadLen - 1); $k++) { $bytes[$off + $k] = [byte]0xFF }
+                $bytes[$off + $payloadLen - 1] = [byte]0x80
+            }
+            $found = $true
+            break
+        }
         $p += $sz
     }
     if (-not $found) {
