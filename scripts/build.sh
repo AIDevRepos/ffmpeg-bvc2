@@ -189,7 +189,7 @@ fi
     $X265_FLAGS \
     $NVENC_FLAGS \
     $VPL_FLAGS \
-    --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le,mjpeg,png,webp \
+    --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le,pcm_u8,mjpeg,png,webp \
     --enable-encoder=aac,mjpeg${X264_ENCODERS}${X265_ENCODERS}${NVENC_ENCODERS}${QSV_ENCODERS} \
     --enable-demuxer=mov,mpegts,hls,dash,matroska,mp3,wav,flac,ogg,aac,concat,image2,image_jpeg_pipe,image_png_pipe,image_webp_pipe \
     --enable-indev=lavfi \
@@ -213,9 +213,13 @@ make -j"$(nproc 2>/dev/null || echo 4)"
 make install
 
 echo "=== 产物能力检查 ==="
-"$DEST/bin/ffmpeg" -hide_banner -decoders | grep -E '\b(bvc2|webp|png|mjpeg)\b' || true
+"$DEST/bin/ffmpeg" -hide_banner -decoders | grep -E '\b(bvc2|pcm_u8|webp|png|mjpeg)\b' || true
 "$DEST/bin/ffmpeg" -hide_banner -decoders | grep -qE '\bbvc2\b' || {
     echo "错误: 产物 ffmpeg 不含 bvc2 解码器" >&2
+    exit 1
+}
+"$DEST/bin/ffmpeg" -hide_banner -decoders | grep -qE '\bpcm_u8\b' || {
+    echo "錯誤: 產物 ffmpeg 不含 pcm_u8 解碼器（lavfi/anullsrc 需要）" >&2
     exit 1
 }
 "$DEST/bin/ffmpeg" -hide_banner -encoders | grep -E 'nvenc|qsv|libx264|libx265|mjpeg|\baac\b' || true

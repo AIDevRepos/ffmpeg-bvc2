@@ -143,6 +143,16 @@ jobs:
 
           bash scripts/build.sh "$work/src" "$work/dist"
 
+      - name: Smoke test
+        # 明確指定 Windows PowerShell 5.1：job 預設 shell 為 msys2，且內建 System.Drawing
+        # 需於 .NET Framework（powershell）下才能免額外相依直接繪製測試用 PNG。
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke-test-windows.ps1 `
+            -BinDir (Join-Path $env:RUNNER_TEMP 'dist\bin') `
+            -WorkDir (Join-Path $env:RUNNER_TEMP 'smoke-test')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package
         run: |
           set -euo pipefail
